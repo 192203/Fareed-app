@@ -3833,22 +3833,6 @@ class _AuthPageState extends State<AuthPage> {
                       ),
                       PasswordField(controller: _pass, label: 'كلمة المرور'),
                       if (_signup) PasswordField(controller: _pass2, label: 'تأكيد كلمة المرور'),
-                      if (_signup)
-                        const Padding(
-                          padding: EdgeInsets.only(bottom: 6),
-                          child: Row(
-                            children: [
-                              Icon(Icons.info_outline, size: 16, color: AppColors.gold),
-                              SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  'بعد التسجيل سيراجع المكتب بياناتك ثم يفعّل حسابك',
-                                  style: TextStyle(fontSize: 11.5, color: AppColors.muted),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
                       const SizedBox(height: 6),
                       PrimaryButton(
                         label: _signup ? 'إنشاء الحساب' : 'تسجيل الدخول',
@@ -6147,7 +6131,7 @@ class _RoleRouterState extends State<RoleRouter> {
       'full_name': meta == null ? '' : (meta['full_name'] ?? '').toString(),
       'phone': meta == null ? '' : (meta['phone'] ?? '').toString(),
       'role': 'client',
-      'status': 'pending',
+      'status': 'active',
     };
     await db.from('profiles').insert(row);
     profileNotifier.value = Map<String, dynamic>.from(row);
