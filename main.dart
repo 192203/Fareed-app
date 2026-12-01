@@ -1854,6 +1854,7 @@ class NotifyService {
   static final FlutterLocalNotificationsPlugin _plugin = FlutterLocalNotificationsPlugin();
   static bool _ready = false;
   static RealtimeChannel? _channel;
+  static const String _sessKey = 'session_reminder_ids';
 
   static const NotificationDetails _updates = NotificationDetails(
     android: AndroidNotificationDetails(
@@ -1877,6 +1878,17 @@ class NotifyService {
     ),
   );
 
+  static const NotificationDetails _sessionDetails = NotificationDetails(
+    android: AndroidNotificationDetails(
+      'session_reminders',
+      'تذكير بالجلسات',
+      channelDescription: 'تذكير قبل موعد الجلسة بيوم وبساعة',
+      importance: Importance.high,
+      priority: Priority.high,
+      icon: 'ic_notif',
+    ),
+  );
+
   static Future<void> init() async {
     if (_ready) return;
     tzdata.initializeTimeZones();
@@ -1895,6 +1907,7 @@ class NotifyService {
       final prefs = await SharedPreferences.getInstance();
       await scheduleDhikr(prefs.getBool('dhikr_enabled') ?? defaultDhikr);
       await _catchUp(prefs);
+      await syncSessionReminders();
       _listen(prefs);
     } catch (_) {}
   }
@@ -1983,6 +1996,7 @@ class NotifyService {
           callback: (payload) {
             final r = payload.newRecord;
             _show((r['title'] ?? '').toString(), (r['body'] ?? '').toString());
+            if ((r['title'] ?? '').toString().contains('جلسة')) syncSessionReminders();
             prefs.setString('last_notif_at_$uid', DateTime.now().toUtc().toIso8601String());
             fetchUnreadCount();
           },
@@ -2004,6 +2018,83 @@ class NotifyService {
     stopRealtime();
     try {
       await _plugin.cancelAll();
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_sessKey);
+    } catch (_) {}
+  }
+
+  static Future<bool> isSessionRemindersEnabled() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getBool('session_reminders_enabled') ?? true;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  static Future<void> setSessionReminders(bool enabled) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('session_reminders_enabled', enabled);
+    } catch (_) {}
+    await syncSessionReminders();
+  }
+
+  /// يلغي التذكيرات القديمة ويجدولها من جديد لكل الجلسات القادمة (قبل بيوم وقبل بساعة)
+  static Future<void> syncSessionReminders() async {
+    try {
+      await init();
+      final prefs = await SharedPreferences.getInstance();
+      for (final s in prefs.getStringList(_sessKey) ?? <String>[]) {
+        final id = int.tryParse(s);
+        if (id != null) await _plugin.cancel(id);
+      }
+      await prefs.setStringList(_sessKey, <String>[]);
+      if (db.auth.currentUser == null) return;
+      if (!(prefs.getBool('session_reminders_enabled') ?? true)) return;
+      final data = await db
+          .from('sessions')
+          .select('id, session_at, location, cases(title, case_number)')
+          .gte('session_at', DateTime.now().toUtc().toIso8601String())
+          .order('session_at', ascending: true)
+          .limit(60);
+      final ids = <String>[];
+      var n = 0;
+      final now = DateTime.now();
+      for (final r in List<Map<String, dynamic>>.from(data)) {
+        final when = DateTime.parse(r['session_at'].toString()).toLocal();
+        final caseTitle = relName(r['cases'], 'title');
+        final place = (r['location'] ?? '').toString();
+        final label = caseTitle.isEmpty ? 'جلسة' : 'جلسة $caseTitle';
+        final tail = place.isEmpty ? '' : ' - $place';
+        final timeText = fmtTime(when);
+        final plan = <MapEntry<Duration, List<String>>>[
+          MapEntry<Duration, List<String>>(
+            const Duration(days: 1),
+            ['تذكير بجلسة الغد', '$label - غدًا الساعة $timeText$tail'],
+          ),
+          MapEntry<Duration, List<String>>(
+            const Duration(hours: 1),
+            ['جلستك بعد ساعة', '$label - الساعة $timeText$tail'],
+          ),
+        ];
+        for (final e in plan) {
+          final at = when.subtract(e.key);
+          if (at.isBefore(now.add(const Duration(seconds: 30)))) continue;
+          final id = 300000 + n;
+          n++;
+          await _plugin.zonedSchedule(
+            id,
+            e.value[0],
+            e.value[1],
+            tz.TZDateTime.from(at, tz.local),
+            _sessionDetails,
+            androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+          );
+          ids.add('$id');
+        }
+      }
+      await prefs.setStringList(_sessKey, ids);
     } catch (_) {}
   }
 }
@@ -4028,6 +4119,7 @@ class _SessionsPageState extends State<SessionsPage> {
     if (!ok) return;
     try {
       await db.from('sessions').delete().eq('id', s['id']);
+      NotifyService.syncSessionReminders();
       _reload();
     } catch (e) {
       if (mounted) toast(context, 'تعذّر الحذف');
@@ -4266,6 +4358,7 @@ class _SessionFormState extends State<SessionForm> {
         'location': _location.text.trim(),
         'notes': _notes.text.trim(),
       });
+      NotifyService.syncSessionReminders();
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
       if (mounted) {
@@ -5080,6 +5173,7 @@ class _AccountPageState extends State<AccountPage> {
   bool _saving = false;
   bool _avatarBusy = false;
   bool _dhikr = true;
+  bool _sessRem = true;
 
   @override
   void initState() {
@@ -5102,6 +5196,7 @@ class _AccountPageState extends State<AccountPage> {
       _name.text = (_p['full_name'] ?? '').toString();
       _phone.text = (_p['phone'] ?? '').toString();
       _dhikr = await NotifyService.isDhikrEnabled(!widget.lawyer);
+      _sessRem = await NotifyService.isSessionRemindersEnabled();
     } catch (_) {}
     if (mounted) setState(() => _loading = false);
   }
@@ -5380,6 +5475,34 @@ class _AccountPageState extends State<AccountPage> {
                   ),
                 ),
                 Panel(
+                  child: Row(
+                    children: [
+                      const Icon(Icons.event_available, color: AppColors.gold),
+                      const SizedBox(width: 12),
+                      const Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('تذكير بالجلسات', style: TextStyle(fontWeight: FontWeight.bold)),
+                            SizedBox(height: 2),
+                            Text(
+                              'إشعار قبل كل جلسة بيوم وبساعة',
+                              style: TextStyle(fontSize: 11, color: AppColors.muted, height: 1.4),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Switch(
+                        value: _sessRem,
+                        onChanged: (v) async {
+                          setState(() => _sessRem = v);
+                          await NotifyService.setSessionReminders(v);
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+                Panel(
                   onTap: _changePassword,
                   child: const Row(
                     children: [
@@ -5482,7 +5605,7 @@ class LawyerHome extends StatefulWidget {
   State<LawyerHome> createState() => _LawyerHomeState();
 }
 
-class _LawyerHomeState extends State<LawyerHome> {
+class _LawyerHomeState extends State<LawyerHome> with WidgetsBindingObserver {
   final GlobalKey<ScaffoldState> _key = GlobalKey<ScaffoldState>();
   int _index = 0;
 
@@ -5497,11 +5620,21 @@ class _LawyerHomeState extends State<LawyerHome> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     NotifyService.start(defaultDhikr: false);
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      NotifyService.syncSessionReminders();
+      fetchUnreadCount();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     NotifyService.stopRealtime();
     super.dispose();
   }
@@ -5822,7 +5955,7 @@ class ClientHome extends StatefulWidget {
   State<ClientHome> createState() => _ClientHomeState();
 }
 
-class _ClientHomeState extends State<ClientHome> {
+class _ClientHomeState extends State<ClientHome> with WidgetsBindingObserver {
   final GlobalKey<ScaffoldState> _key = GlobalKey<ScaffoldState>();
   int _index = 0;
 
@@ -5837,11 +5970,21 @@ class _ClientHomeState extends State<ClientHome> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     NotifyService.start(defaultDhikr: true);
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      NotifyService.syncSessionReminders();
+      fetchUnreadCount();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     NotifyService.stopRealtime();
     super.dispose();
   }
