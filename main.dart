@@ -1855,6 +1855,7 @@ class NotifyService {
   static bool _ready = false;
   static RealtimeChannel? _channel;
   static const String _sessKey = 'session_reminder_ids';
+  static String lastError = '';
 
   static const NotificationDetails _updates = NotificationDetails(
     android: AndroidNotificationDetails(
@@ -1898,18 +1899,82 @@ class NotifyService {
     _ready = true;
   }
 
+  static Future<void> _guard(String name, Future<void> Function() f) async {
+    try {
+      await f();
+    } catch (e) {
+      lastError = '$name: $e';
+    }
+  }
+
   static Future<void> start({required bool defaultDhikr}) async {
+    await _guard('init', init);
+    await _guard('permission', () async {
+      final android = _plugin
+          .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+      await android?.requestNotificationsPermission();
+    });
+    SharedPreferences? prefs;
+    await _guard('prefs', () async {
+      prefs = await SharedPreferences.getInstance();
+    });
+    final p = prefs;
+    if (p == null) return;
+    await _guard('dhikr', () async {
+      await scheduleDhikr(p.getBool('dhikr_enabled') ?? defaultDhikr);
+    });
+    await _guard('catchup', () => _catchUp(p));
+    await _guard('sessions', syncSessionReminders);
+    await _guard('realtime', () async {
+      _listen(p);
+    });
+  }
+
+  static Future<String> diagnose() async {
+    final b = StringBuffer();
     try {
       await init();
       final android = _plugin
           .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
-      await android?.requestNotificationsPermission();
-      final prefs = await SharedPreferences.getInstance();
-      await scheduleDhikr(prefs.getBool('dhikr_enabled') ?? defaultDhikr);
-      await _catchUp(prefs);
-      await syncSessionReminders();
-      _listen(prefs);
-    } catch (_) {}
+      final enabled = await android?.areNotificationsEnabled();
+      b.writeln('إشعارات الموبايل: ${enabled == true ? 'مفعّلة ✅' : 'مقفولة أو غير معروفة ❌'}');
+      final pending = await _plugin.pendingNotificationRequests();
+      b.writeln('إشعارات مجدولة على الموبايل: ${pending.length}');
+    } catch (e) {
+      b.writeln('خطأ أثناء الفحص: $e');
+    }
+    b.writeln(lastError.isEmpty ? 'لا توجد أخطاء مسجّلة ✅' : 'آخر خطأ مسجّل: $lastError');
+    return b.toString();
+  }
+
+  static Future<String> testNow() async {
+    try {
+      await init();
+      await _show('إشعار تجريبي', 'لو وصلك هذا الإشعار فالإشعارات تعمل بشكل سليم ✅');
+      return 'تم إرسال الإشعار، شوفه في شريط الإشعارات';
+    } catch (e) {
+      lastError = 'test: $e';
+      return 'فشل الإرسال: $e';
+    }
+  }
+
+  static Future<String> testLater() async {
+    try {
+      await init();
+      final at = tz.TZDateTime.now(tz.local).add(const Duration(seconds: 20));
+      await _plugin.zonedSchedule(
+        999001,
+        'إشعار مجدول تجريبي',
+        'وصل بعد 20 ثانية ✅ والجدولة تعمل',
+        at,
+        _updates,
+        androidScheduleMode: AndroidScheduleMode.alarmClock,
+      );
+      return 'تمت الجدولة. اقفل الشاشة وانتظر 20 ثانية';
+    } catch (e) {
+      lastError = 'schedule-test: $e';
+      return 'فشلت الجدولة: $e';
+    }
   }
 
   static Future<bool> isDhikrEnabled(bool defaultValue) async {
@@ -2095,7 +2160,9 @@ class NotifyService {
         }
       }
       await prefs.setStringList(_sessKey, ids);
-    } catch (_) {}
+    } catch (e) {
+      lastError = 'sessions: $e';
+    }
   }
 }
 
@@ -5503,6 +5570,22 @@ class _AccountPageState extends State<AccountPage> {
                   ),
                 ),
                 Panel(
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const StandalonePage(title: 'فحص الإشعارات', child: NotifyDiagPage()),
+                    ),
+                  ),
+                  child: const Row(
+                    children: [
+                      Icon(Icons.bug_report_outlined, color: AppColors.gold),
+                      SizedBox(width: 12),
+                      Expanded(child: Text('فحص الإشعارات', style: TextStyle(fontWeight: FontWeight.bold))),
+                      Icon(Icons.chevron_left, color: AppColors.muted),
+                    ],
+                  ),
+                ),
+                Panel(
                   onTap: _changePassword,
                   child: const Row(
                     children: [
@@ -5594,6 +5677,94 @@ class _ChangePasswordSheetState extends State<ChangePasswordSheet> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class NotifyDiagPage extends StatefulWidget {
+  const NotifyDiagPage({super.key});
+
+  @override
+  State<NotifyDiagPage> createState() => _NotifyDiagPageState();
+}
+
+class _NotifyDiagPageState extends State<NotifyDiagPage> {
+  String _report = 'جاري الفحص...';
+  String _result = '';
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _refresh();
+  }
+
+  Future<void> _refresh() async {
+    final r = await NotifyService.diagnose();
+    if (mounted) setState(() => _report = r);
+  }
+
+  Future<void> _run(Future<String> Function() f) async {
+    setState(() => _busy = true);
+    final r = await f();
+    if (!mounted) return;
+    setState(() {
+      _result = r;
+      _busy = false;
+    });
+    _refresh();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Panel(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('حالة الإشعارات', style: TextStyle(fontWeight: FontWeight.bold, color: AppColors.gold)),
+              const SizedBox(height: 10),
+              Text(_report, style: const TextStyle(height: 1.8, fontSize: 13)),
+            ],
+          ),
+        ),
+        const SizedBox(height: 4),
+        PrimaryButton(
+          label: 'إشعار تجريبي الآن',
+          icon: Icons.notifications_active,
+          loading: _busy,
+          onPressed: () => _run(NotifyService.testNow),
+        ),
+        const SizedBox(height: 10),
+        GhostButton(
+          label: 'إشعار مجدول بعد 20 ثانية',
+          icon: Icons.timer_outlined,
+          onPressed: _busy ? null : () => _run(NotifyService.testLater),
+        ),
+        const SizedBox(height: 10),
+        GhostButton(
+          label: 'إعادة تهيئة الإشعارات',
+          icon: Icons.refresh,
+          onPressed: _busy
+              ? null
+              : () => _run(() async {
+                    await NotifyService.start(defaultDhikr: true);
+                    return 'تمت إعادة التهيئة';
+                  }),
+        ),
+        if (_result.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 14),
+            child: Text(_result, style: const TextStyle(color: AppColors.gold, height: 1.6)),
+          ),
+        const SizedBox(height: 18),
+        const Text(
+          'لو الإشعارات مقفولة: افتح إعدادات الموبايل ثم التطبيقات ثم ميزان ثم الإشعارات، وفعّلها. ولو الإشعار المجدول تأخر، اسمح للتطبيق بالعمل في الخلفية وأوقف توفير البطارية له.',
+          style: TextStyle(fontSize: 12, color: AppColors.muted, height: 1.8),
+        ),
+      ],
     );
   }
 }
