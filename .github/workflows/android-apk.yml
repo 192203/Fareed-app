@@ -98,6 +98,24 @@ jobs:
         run: |
           sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>\n    <uses-permission android:name="android.permission.VIBRATE"/>\n    <application|' android/app/src/main/AndroidManifest.xml
           sed -i 's|android:label="[^"]*"|android:label="ميزان"|' android/app/src/main/AndroidManifest.xml
+          python3 - <<'PY'
+          p = 'android/app/src/main/AndroidManifest.xml'
+          s = open(p, encoding='utf-8').read()
+          rec = (
+              '    <receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver" />\n'
+              '    <receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver">\n'
+              '        <intent-filter>\n'
+              '            <action android:name="android.intent.action.BOOT_COMPLETED"/>\n'
+              '            <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>\n'
+              '            <action android:name="android.intent.action.QUICKBOOT_POWERON"/>\n'
+              '            <action android:name="com.htc.intent.action.QUICKBOOT_POWERON"/>\n'
+              '        </intent-filter>\n'
+              '    </receiver>\n'
+          )
+          if 'ScheduledNotificationReceiver' not in s:
+              s = s.replace('</application>', rec + '    </application>')
+          open(p, 'w', encoding='utf-8').write(s)
+          PY
 
       - name: Generate app icon and notification icon
         run: |
