@@ -18,7 +18,7 @@ const String supabaseUrl = 'https://iwkhajjxybunfkaoapht.supabase.co';
 const String supabasePublishableKey = 'sb_publishable_jhGme2oBxCchOfy-h4ALyA_1GYYuHs2';
 
 const String officePhone = '01092790355';
-const String officeWhatsapp = '01067095323';
+const String officeWhatsapp = '01092790355';
 const String officeEmail = 'fareedhosam983@gmail.com';
 const String officeAddress = 'محافظة كفر الشيخ - الرياض - الوزارية الجديدة';
 
@@ -1657,6 +1657,25 @@ class NotificationTile extends StatelessWidget {
   }
 }
 
+void openNotificationTarget(BuildContext context, Map<String, dynamic> r) {
+  final title = (r['title'] ?? '').toString();
+  final lawyer = profileNotifier.value['role'] == 'lawyer';
+  Widget? page;
+  if (title.contains('استشار')) {
+    page = lawyer
+        ? const RequestsPage(initialTab: 0)
+        : const StandalonePage(title: 'استشاراتي', child: ConsultationsPage(lawyer: false));
+  } else if (title.contains('حجز') && lawyer) {
+    page = const RequestsPage(initialTab: 1);
+  } else if (!lawyer && (title.contains('موعد') || title.contains('جلسة'))) {
+    page = const StandalonePage(title: 'المواعيد', child: ClientAppointmentsPage());
+  }
+  final target = page;
+  if (target != null) {
+    Navigator.push(context, MaterialPageRoute(builder: (_) => target));
+  }
+}
+
 class NotificationsPage extends StatefulWidget {
   const NotificationsPage({super.key});
 
@@ -1788,7 +1807,10 @@ class _NotificationsPageState extends State<NotificationsPage> {
             onDismissed: (_) => _deleteOne(r),
             child: NotificationTile(
               row: r,
-              onTap: () => _markRead(r),
+              onTap: () {
+                _markRead(r);
+                openNotificationTarget(context, r);
+              },
               onDelete: () => _deleteOne(r),
             ),
           ),
@@ -3177,6 +3199,15 @@ class _ConsultationDetailState extends State<ConsultationDetail> {
         }
         return;
       }
+      final saved = ((res).first as Map)['reply']?.toString() ?? '';
+      if (saved != text) {
+        if (mounted) {
+          setState(() => _saving = false);
+          toast(context, 'تعذّر حفظ الرد بشكل سليم، حاول مرة أخرى');
+        }
+        return;
+      }
+      if (mounted) toast(context, text.isEmpty ? 'تم حفظ الحالة' : 'تم حفظ الرد وإرساله للعميل');
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
       if (mounted) {
@@ -3300,6 +3331,17 @@ class _ConsultationsPageState extends State<ConsultationsPage> {
   void initState() {
     super.initState();
     _future = _load();
+    unreadNotifier.addListener(_onNotif);
+  }
+
+  @override
+  void dispose() {
+    unreadNotifier.removeListener(_onNotif);
+    super.dispose();
+  }
+
+  void _onNotif() {
+    if (mounted) _reload();
   }
 
   Future<List<Map<String, dynamic>>> _load() async {
@@ -3393,6 +3435,16 @@ class _ConsultationsPageState extends State<ConsultationsPage> {
                   fmtDateTime(r['created_at']),
                   style: const TextStyle(fontSize: 11, color: AppColors.muted),
                 ),
+                if ((r['reply'] ?? '').toString().isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(
+                      'رد المكتب: ${(r['reply']).toString()}',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 12, color: AppColors.gold, height: 1.5),
+                    ),
+                  ),
               ],
             ),
           ),
@@ -5822,7 +5874,12 @@ class _LawyerHomeState extends State<LawyerHome> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return PopScope(
+      canPop: _index == 0,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop) _go(0);
+      },
+      child: Scaffold(
       key: _key,
       drawer: AppDrawer(
         onLogout: logout,
@@ -5846,6 +5903,7 @@ class _LawyerHomeState extends State<LawyerHome> with WidgetsBindingObserver {
           ),
         ),
       ),
+    ),
     );
   }
 }
@@ -6172,7 +6230,12 @@ class _ClientHomeState extends State<ClientHome> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return PopScope(
+      canPop: _index == 0,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop) _go(0);
+      },
+      child: Scaffold(
       key: _key,
       drawer: AppDrawer(
         onLogout: logout,
@@ -6211,6 +6274,7 @@ class _ClientHomeState extends State<ClientHome> with WidgetsBindingObserver {
           ),
         ),
       ),
+    ),
     );
   }
 }
