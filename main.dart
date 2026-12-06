@@ -1870,11 +1870,11 @@ class NotifyService {
 
   static const NotificationDetails _dhikr = NotificationDetails(
     android: AndroidNotificationDetails(
-      'dhikr_hourly',
+      'dhikr_hourly_v2',
       'تذكير بالأذكار',
       channelDescription: 'تذكير كل ساعة بالذكر والاستغفار',
-      importance: Importance.defaultImportance,
-      priority: Priority.defaultPriority,
+      importance: Importance.high,
+      priority: Priority.high,
       icon: 'ic_notif',
     ),
   );
@@ -1965,12 +1965,12 @@ class NotifyService {
       await _plugin.zonedSchedule(
         999001,
         'إشعار مجدول تجريبي',
-        'وصل بعد 20 ثانية ✅ والجدولة تعمل',
+        'وصل الإشعار المجدول ✅ والجدولة تعمل',
         at,
         _updates,
-        androidScheduleMode: AndroidScheduleMode.alarmClock,
+        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
       );
-      return 'تمت الجدولة. اقفل الشاشة وانتظر 20 ثانية';
+      return 'تمت الجدولة. اقفل الشاشة وانتظر، قد يتأخر الإشعار حتى دقيقتين بحسب نظام الموبايل';
     } catch (e) {
       lastError = 'schedule-test: $e';
       return 'فشلت الجدولة: $e';
@@ -5566,22 +5566,6 @@ class _AccountPageState extends State<AccountPage> {
                           await NotifyService.setSessionReminders(v);
                         },
                       ),
-                    ],
-                  ),
-                ),
-                Panel(
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => const StandalonePage(title: 'فحص الإشعارات', child: NotifyDiagPage()),
-                    ),
-                  ),
-                  child: const Row(
-                    children: [
-                      Icon(Icons.bug_report_outlined, color: AppColors.gold),
-                      SizedBox(width: 12),
-                      Expanded(child: Text('فحص الإشعارات', style: TextStyle(fontWeight: FontWeight.bold))),
-                      Icon(Icons.chevron_left, color: AppColors.muted),
                     ],
                   ),
                 ),
