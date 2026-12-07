@@ -1,3 +1,4 @@
+
 name: Mizan Android APK
 
 on:
@@ -64,43 +65,78 @@ jobs:
         run: |
           python3 - <<'PY'
           import os, re
+
           kts = 'android/app/build.gradle.kts'
           groovy = 'android/app/build.gradle'
+
           if os.path.exists(kts):
               s = open(kts, encoding='utf-8').read()
               if 'isCoreLibraryDesugaringEnabled' not in s:
                   if re.search(r'compileOptions\s*\{', s):
-                      s = re.sub(r'(compileOptions\s*\{)', r'\1\n        isCoreLibraryDesugaringEnabled = true', s, count=1)
+                      s = re.sub(
+                          r'(compileOptions\s*\{)',
+                          r'\1\n        isCoreLibraryDesugaringEnabled = true',
+                          s, count=1
+                      )
                   else:
-                      s = re.sub(r'(android\s*\{)', r'\1\n    compileOptions {\n        isCoreLibraryDesugaringEnabled = true\n    }', s, count=1)
+                      s = re.sub(
+                          r'(android\s*\{)',
+                          r'\1\n    compileOptions {\n        isCoreLibraryDesugaringEnabled = true\n    }',
+                          s, count=1
+                      )
+
                   line = '    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")'
+
                   if re.search(r'^dependencies\s*\{', s, re.M):
-                      s = re.sub(r'(^dependencies\s*\{)', r'\1\n' + line, s, count=1, flags=re.M)
+                      s = re.sub(
+                          r'(^dependencies\s*\{)',
+                          r'\1\n' + line, s, count=1, flags=re.M
+                      )
                   else:
                       s += '\ndependencies {\n' + line + '\n}\n'
+
                   open(kts, 'w', encoding='utf-8').write(s)
+
           elif os.path.exists(groovy):
               s = open(groovy, encoding='utf-8').read()
+
               if 'coreLibraryDesugaringEnabled' not in s:
                   if re.search(r'compileOptions\s*\{', s):
-                      s = re.sub(r'(compileOptions\s*\{)', r'\1\n        coreLibraryDesugaringEnabled true', s, count=1)
+                      s = re.sub(
+                          r'(compileOptions\s*\{)',
+                          r'\1\n        coreLibraryDesugaringEnabled true',
+                          s, count=1
+                      )
                   else:
-                      s = re.sub(r'(android\s*\{)', r'\1\n    compileOptions {\n        coreLibraryDesugaringEnabled true\n    }', s, count=1)
+                      s = re.sub(
+                          r'(android\s*\{)',
+                          r'\1\n    compileOptions {\n        coreLibraryDesugaringEnabled true\n    }',
+                          s, count=1
+                      )
+
                   line = "    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.5'"
+
                   if re.search(r'^dependencies\s*\{', s, re.M):
-                      s = re.sub(r'(^dependencies\s*\{)', r'\1\n' + line, s, count=1, flags=re.M)
+                      s = re.sub(
+                          r'(^dependencies\s*\{)',
+                          r'\1\n' + line, s, count=1, flags=re.M
+                      )
                   else:
                       s += '\ndependencies {\n' + line + '\n}\n'
+
                   open(groovy, 'w', encoding='utf-8').write(s)
           PY
 
       - name: Allow internet, notifications and set app name
         run: |
           sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>\n    <uses-permission android:name="android.permission.VIBRATE"/>\n    <application|' android/app/src/main/AndroidManifest.xml
+
           sed -i 's|android:label="[^"]*"|android:label="ميزان"|' android/app/src/main/AndroidManifest.xml
+
           python3 - <<'PY'
           p = 'android/app/src/main/AndroidManifest.xml'
           s = open(p, encoding='utf-8').read()
+
           rec = (
               '    <receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver" />\n'
               '    <receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver">\n'
@@ -112,47 +148,102 @@ jobs:
               '        </intent-filter>\n'
               '    </receiver>\n'
           )
+
           if 'ScheduledNotificationReceiver' not in s:
               s = s.replace('</application>', rec + '    </application>')
+
           open(p, 'w', encoding='utf-8').write(s)
           PY
 
       - name: Generate app icon and notification icon
         run: |
           python3 -m pip install --quiet --break-system-packages pillow
+
           python3 - <<'PY'
           import os
-          from PIL import Image, ImageDraw
-          res = 'android/app/src/main/res'
-          logo = Image.open('logo.png').convert('RGBA') if os.path.exists('logo.png') else None
+          from PIL import Image
 
+          res = 'android/app/src/main/res'
+
+          if not os.path.exists('logo.png'):
+              raise Exception('logo.png is missing from repository')
+
+          logo = Image.open('logo.png').convert('RGBA')
+
+          # Transparent icon with enlarged logo
           def launcher(size):
-              bg = Image.new('RGBA', (size, size), (6, 20, 43, 255))
-              if logo is not None:
-                  l = logo.copy()
-                  l.thumbnail((int(size * 0.74), int(size * 0.74)), Image.LANCZOS)
-                  bg.alpha_composite(l, ((size - l.width) // 2, (size - l.height) // 2))
+              bg = Image.new('RGBA', (size, size), (0, 0, 0, 0))
+
+              l = logo.copy()
+              l.thumbnail(
+                  (int(size * 0.92), int(size * 0.92)),
+                  Image.LANCZOS
+              )
+
+              bg.alpha_composite(
+                  l,
+                  ((size - l.width) // 2, (size - l.height) // 2)
+              )
+
               return bg
 
-          if logo is not None:
-              for d, s in {'mdpi': 48, 'hdpi': 72, 'xhdpi': 96, 'xxhdpi': 144, 'xxxhdpi': 192}.items():
-                  p = res + '/mipmap-' + d
-                  os.makedirs(p, exist_ok=True)
-                  launcher(s).save(p + '/ic_launcher.png')
+          # Android launcher icons
+          for d, s in {
+              'mdpi': 48,
+              'hdpi': 72,
+              'xhdpi': 96,
+              'xxhdpi': 144,
+              'xxxhdpi': 192
+          }.items():
 
+              p = res + '/mipmap-' + d
+              os.makedirs(p, exist_ok=True)
+
+              launcher(s).save(p + '/ic_launcher.png')
+
+          # White notification icon
           os.makedirs(res + '/drawable', exist_ok=True)
+
           n = Image.new('RGBA', (96, 96), (0, 0, 0, 0))
-          if logo is not None:
-              l = logo.copy()
-              l.thumbnail((90, 90), Image.LANCZOS)
-              white = Image.new('RGBA', l.size, (255, 255, 255, 255))
-              white.putalpha(l.split()[3])
-              n.alpha_composite(white, ((96 - l.width) // 2, (96 - l.height) // 2))
-          else:
-              ImageDraw.Draw(n).ellipse((12, 12, 84, 84), fill=(255, 255, 255, 255))
+
+          l = logo.copy()
+          l.thumbnail((90, 90), Image.LANCZOS)
+
+          white = Image.new('RGBA', l.size, (255, 255, 255, 255))
+          white.putalpha(l.getchannel('A'))
+
+          n.alpha_composite(
+              white,
+              ((96 - l.width) // 2, (96 - l.height) // 2)
+          )
+
           n.save(res + '/drawable/ic_notif.png')
+
           os.makedirs(res + '/raw', exist_ok=True)
-          open(res + '/raw/keep.xml', 'w', encoding='utf-8').write('<?xml version="1.0" encoding="utf-8"?>\n<resources xmlns:tools="http://schemas.android.com/tools" tools:keep="@drawable/ic_notif,@mipmap/ic_launcher" />\n')
+
+          open(
+              res + '/raw/keep.xml',
+              'w',
+              encoding='utf-8'
+          ).write(
+              '<?xml version="1.0" encoding="utf-8"?>\n'
+              '<resources xmlns:tools="http://schemas.android.com/tools" '
+              'tools:keep="@drawable/ic_notif,@mipmap/ic_launcher" />\n'
+          )
           PY
 
-      
+      - name: Get dependencies
+        run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+
+      - name: Build release APK
+        run: flutter build apk --release --no-shrink
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: mizan-release-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
