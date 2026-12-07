@@ -155,7 +155,7 @@ jobs:
           open(res + '/raw/keep.xml', 'w', encoding='utf-8').write('<?xml version="1.0" encoding="utf-8"?>\n<resources xmlns:tools="http://schemas.android.com/tools" tools:keep="@drawable/ic_notif,@mipmap/ic_launcher" />\n')
           PY
 
-      - name: Get dependencies
+          - name: Get dependencies
         run: flutter pub get
 
       - name: Analyze
@@ -170,3 +170,5 @@ jobs:
           name: mizan-release-apk
           path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
+
+      
