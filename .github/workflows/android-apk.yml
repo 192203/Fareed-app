@@ -168,7 +168,7 @@ jobs:
           if not os.path.exists('logo.png'):
               raise Exception('logo.png is missing from repository')
 
-          logo = Image.open('logo.png').convert('RGBA')
+          logo = Image.open('logo2.png').convert('RGBA')
 
           # Transparent icon with enlarged logo
           def launcher(size):
@@ -244,6 +244,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: mizan-release-apk
+          name: Fareed-App-apk
           path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
