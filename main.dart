@@ -18,7 +18,7 @@ const String supabaseUrl = 'https://iwkhajjxybunfkaoapht.supabase.co';
 const String supabasePublishableKey = 'sb_publishable_jhGme2oBxCchOfy-h4ALyA_1GYYuHs2';
 
 const String officePhone = '01092790355';
-const String officeWhatsapp = '01092790355';
+const String officeWhatsapp = '01067095323';
 const String officeEmail = 'fareedhosam983@gmail.com';
 const String officeAddress = 'محافظة كفر الشيخ - الرياض - الوزارية الجديدة';
 
@@ -1661,7 +1661,9 @@ void openNotificationTarget(BuildContext context, Map<String, dynamic> r) {
   final title = (r['title'] ?? '').toString();
   final lawyer = profileNotifier.value['role'] == 'lawyer';
   Widget? page;
-  if (title.contains('استشار')) {
+  if (title.contains('مقال')) {
+    page = ArticlesPage(lawyer: lawyer);
+  } else if (title.contains('استشار')) {
     page = lawyer
         ? const RequestsPage(initialTab: 0)
         : const StandalonePage(title: 'استشاراتي', child: ConsultationsPage(lawyer: false));
@@ -5889,6 +5891,7 @@ class _LawyerHomeState extends State<LawyerHome> with WidgetsBindingObserver {
           DrawerEntry(Icons.folder_outlined, 'القضايا', () => _go(2)),
           DrawerEntry(Icons.event_outlined, 'الجلسات', () => _go(3)),
           DrawerEntry(Icons.inbox_outlined, 'الطلبات الواردة', () => _push(const RequestsPage())),
+          DrawerEntry(Icons.article_outlined, 'المقالات والأخبار', () => _push(const ArticlesPage(lawyer: true))),
           DrawerEntry(Icons.notifications_none, 'الإشعارات', () => _push(const NotificationsPage())),
           DrawerEntry(Icons.person_outline, 'حسابي', () => _go(4)),
         ],
@@ -6122,6 +6125,11 @@ class _LawyerDashboardState extends State<LawyerDashboard> {
               const SectionTitle('إجراءات سريعة'),
               _action(Icons.create_new_folder_outlined, 'إضافة قضية جديدة', _addCase),
               _action(Icons.event_note_outlined, 'إضافة جلسة', _addSession),
+              _action(
+                Icons.edit_note,
+                'نشر مقال جديد',
+                () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ArticleEditorPage())),
+              ),
               const SectionTitle('أقرب الجلسات'),
               if (data != null && upcoming.isEmpty)
                 const EmptyState(icon: Icons.event_available, text: 'لا توجد جلسات قادمة'),
@@ -6152,6 +6160,7 @@ class _LawyerDashboardState extends State<LawyerDashboard> {
                     ],
                   ),
                 ),
+              const LatestArticles(),
               const LatestNotifications(),
             ],
           );
@@ -6243,6 +6252,7 @@ class _ClientHomeState extends State<ClientHome> with WidgetsBindingObserver {
           DrawerEntry(Icons.person_outline, 'الملف الشخصي', () => _go(4)),
           DrawerEntry(Icons.folder_outlined, 'قضاياي', () => _go(2)),
           DrawerEntry(Icons.event_outlined, 'المواعيد', () => _go(1)),
+          DrawerEntry(Icons.article_outlined, 'المقالات والأخبار', () => _push(const ArticlesPage(lawyer: false))),
           DrawerEntry(
             Icons.chat_bubble_outline,
             'الاستشارات',
@@ -6415,6 +6425,7 @@ class _ClientDashboardState extends State<ClientDashboard> {
               ),
             ),
           ),
+          const LatestArticles(),
           const LatestNotifications(),
           const SizedBox(height: 10),
           const FadeSlide(delayMs: 700, child: ContactCard()),
@@ -6541,6 +6552,674 @@ class _RoleRouterState extends State<RoleRouter> {
           return PendingApprovalPage(status: status, onActivated: _retry);
         }
         return const ClientHome();
+      },
+    );
+  }
+}
+
+// ===================== المقالات والأخبار =====================
+const List<String> articleCategories = ['مقالات قانونية', 'نصائح قانونية', 'أخبار المكتب', 'إعلانات'];
+
+Widget articlePlaceholder() {
+  return Container(
+    color: AppColors.blue.withValues(alpha: 0.12),
+    alignment: Alignment.center,
+    child: const Icon(Icons.article_outlined, color: AppColors.muted, size: 34),
+  );
+}
+
+Widget articleImage(String url) {
+  if (url.isEmpty) return articlePlaceholder();
+  return Image.network(
+    url,
+    fit: BoxFit.cover,
+    width: double.infinity,
+    errorBuilder: (context, error, stackTrace) => articlePlaceholder(),
+  );
+}
+
+Widget articleTag(String text) {
+  return Container(
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+    margin: const EdgeInsetsDirectional.only(end: 6),
+    decoration: BoxDecoration(
+      color: AppColors.gold.withValues(alpha: 0.14),
+      borderRadius: BorderRadius.circular(20),
+    ),
+    child: Text(
+      text,
+      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppColors.gold),
+    ),
+  );
+}
+
+String articleDate(dynamic iso) {
+  if (iso == null) return '';
+  return fmtDate(DateTime.parse(iso.toString()).toLocal());
+}
+
+List<Widget> renderArticleBody(String text) {
+  final out = <Widget>[];
+  for (final raw in text.split('\n')) {
+    final line = raw.trimRight();
+    if (line.trim().isEmpty) {
+      out.add(const SizedBox(height: 10));
+    } else if (line.startsWith('# ')) {
+      out.add(
+        Padding(
+          padding: const EdgeInsets.only(top: 10, bottom: 6),
+          child: Text(
+            line.substring(2),
+            style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w900, color: AppColors.gold),
+          ),
+        ),
+      );
+    } else if (line.startsWith('- ')) {
+      out.add(
+        Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 7,
+                height: 7,
+                margin: const EdgeInsets.only(top: 12),
+                decoration: const BoxDecoration(color: AppColors.gold, shape: BoxShape.circle),
+              ),
+              const SizedBox(width: 10),
+              Expanded(child: Text(line.substring(2), style: const TextStyle(height: 1.9, fontSize: 15.5))),
+            ],
+          ),
+        ),
+      );
+    } else {
+      out.add(Text(line, style: const TextStyle(height: 1.9, fontSize: 15.5)));
+    }
+  }
+  return out;
+}
+
+class ArticleCard extends StatelessWidget {
+  final Map<String, dynamic> row;
+  final VoidCallback onTap;
+  const ArticleCard({super.key, required this.row, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final cover = (row['cover_url'] ?? '').toString();
+    final summary = (row['summary'] ?? '').toString();
+    return Panel(
+      onTap: onTap,
+      padding: EdgeInsets.zero,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (cover.isNotEmpty)
+            ClipRRect(
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+              child: AspectRatio(aspectRatio: 16 / 9, child: articleImage(cover)),
+            ),
+          Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    articleTag((row['category'] ?? '').toString()),
+                    if (row['pinned'] == true) articleTag('مثبّت'),
+                    if (row['published'] == false) const StatusChip('مسودة'),
+                    const Spacer(),
+                    Text(
+                      articleDate(row['created_at']),
+                      style: const TextStyle(fontSize: 11, color: AppColors.muted),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  (row['title'] ?? '').toString(),
+                  style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900, height: 1.5),
+                ),
+                if (summary.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(
+                      summary,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 13, color: AppColors.muted, height: 1.7),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class ArticlesPage extends StatefulWidget {
+  final bool lawyer;
+  const ArticlesPage({super.key, required this.lawyer});
+
+  @override
+  State<ArticlesPage> createState() => _ArticlesPageState();
+}
+
+class _ArticlesPageState extends State<ArticlesPage> {
+  late Future<List<Map<String, dynamic>>> _future;
+  String _cat = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _future = _load();
+  }
+
+  Future<List<Map<String, dynamic>>> _load() async {
+    final data = await db
+        .from('articles')
+        .select()
+        .order('pinned', ascending: false)
+        .order('created_at', ascending: false)
+        .limit(100);
+    return List<Map<String, dynamic>>.from(data);
+  }
+
+  void _reload() {
+    setState(() {
+      _future = _load();
+    });
+  }
+
+  Future<void> _open(Map<String, dynamic> r) async {
+    final changed = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(builder: (_) => ArticleDetailPage(row: r, lawyer: widget.lawyer)),
+    );
+    if (changed == true) _reload();
+  }
+
+  Future<void> _new() async {
+    final ok = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(builder: (_) => const ArticleEditorPage()),
+    );
+    if (ok == true) _reload();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        centerTitle: true,
+        title: const Text('المقالات والأخبار'),
+      ),
+      floatingActionButton: widget.lawyer
+          ? FloatingActionButton.extended(
+              onPressed: _new,
+              icon: const Icon(Icons.edit),
+              label: const Text('مقال جديد'),
+            )
+          : null,
+      body: Backdrop(
+        child: SafeArea(
+          child: Column(
+            children: [
+              SizedBox(
+                height: 48,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  children: [
+                    for (final c in ['', ...articleCategories])
+                      Padding(
+                        padding: const EdgeInsetsDirectional.only(end: 8),
+                        child: ChoiceChip(
+                          label: Text(c.isEmpty ? 'الكل' : c),
+                          selected: _cat == c,
+                          selectedColor: AppColors.gold.withValues(alpha: 0.3),
+                          onSelected: (_) => setState(() => _cat = c),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: RefreshIndicator(
+                  onRefresh: () async {
+                    _reload();
+                    try {
+                      await _future;
+                    } catch (_) {}
+                  },
+                  child: FutureBuilder<List<Map<String, dynamic>>>(
+                    future: _future,
+                    builder: (context, snap) {
+                      if (snap.connectionState != ConnectionState.done) {
+                        return const Center(child: CircularProgressIndicator());
+                      }
+                      if (snap.hasError) {
+                        return ErrorBox(error: snap.error!, onRetry: _reload);
+                      }
+                      final all = snap.data ?? [];
+                      final rows = _cat.isEmpty
+                          ? all
+                          : all.where((r) => (r['category'] ?? '').toString() == _cat).toList();
+                      if (rows.isEmpty) {
+                        return ListView(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          children: [
+                            EmptyState(
+                              icon: Icons.article_outlined,
+                              text: widget.lawyer
+                                  ? 'لم تنشر أي مقال بعد.\nاضغط «مقال جديد» لنشر أول مقال.'
+                                  : 'لا توجد مقالات منشورة حاليًا',
+                            ),
+                          ],
+                        );
+                      }
+                      return ListView(
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 90),
+                        children: [for (final r in rows) ArticleCard(row: r, onTap: () => _open(r))],
+                      );
+                    },
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class ArticleDetailPage extends StatelessWidget {
+  final Map<String, dynamic> row;
+  final bool lawyer;
+  const ArticleDetailPage({super.key, required this.row, required this.lawyer});
+
+  Future<void> _edit(BuildContext context) async {
+    final ok = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(builder: (_) => ArticleEditorPage(article: row)),
+    );
+    if (ok == true && context.mounted) Navigator.pop(context, true);
+  }
+
+  Future<void> _delete(BuildContext context) async {
+    final ok = await confirmDialog(context, 'حذف هذا المقال نهائيًا؟');
+    if (!ok) return;
+    try {
+      final res = await db.from('articles').delete().eq('id', row['id']).select();
+      if ((res as List).isEmpty) {
+        if (context.mounted) toast(context, 'تعذّر الحذف');
+        return;
+      }
+      if (context.mounted) Navigator.pop(context, true);
+    } catch (_) {
+      if (context.mounted) toast(context, 'تعذّر الحذف');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cover = (row['cover_url'] ?? '').toString();
+    final summary = (row['summary'] ?? '').toString();
+    return Scaffold(
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        centerTitle: true,
+        title: Text((row['category'] ?? 'مقال').toString()),
+        actions: [
+          if (lawyer)
+            IconButton(onPressed: () => _edit(context), icon: const Icon(Icons.edit_outlined)),
+          if (lawyer)
+            IconButton(
+              onPressed: () => _delete(context),
+              icon: const Icon(Icons.delete_outline, color: AppColors.danger),
+            ),
+        ],
+      ),
+      body: Backdrop(
+        child: SafeArea(
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(18, 4, 18, 32),
+            children: [
+              if (cover.isNotEmpty)
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(20),
+                  child: AspectRatio(aspectRatio: 16 / 9, child: articleImage(cover)),
+                ),
+              if (cover.isNotEmpty) const SizedBox(height: 16),
+              Row(
+                children: [
+                  articleTag((row['category'] ?? '').toString()),
+                  if (row['published'] == false) const StatusChip('مسودة'),
+                  const Spacer(),
+                  Text(
+                    articleDate(row['created_at']),
+                    style: const TextStyle(fontSize: 12, color: AppColors.muted),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Text(
+                (row['title'] ?? '').toString(),
+                style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w900, height: 1.5),
+              ),
+              if (summary.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(summary, style: const TextStyle(fontSize: 14, color: AppColors.muted, height: 1.8)),
+                ),
+              const Divider(height: 30, color: Color(0x24FFFFFF)),
+              ...renderArticleBody((row['body'] ?? '').toString()),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class ArticleEditorPage extends StatefulWidget {
+  final Map<String, dynamic>? article;
+  const ArticleEditorPage({super.key, this.article});
+
+  @override
+  State<ArticleEditorPage> createState() => _ArticleEditorPageState();
+}
+
+class _ArticleEditorPageState extends State<ArticleEditorPage> {
+  final TextEditingController _title = TextEditingController();
+  final TextEditingController _summary = TextEditingController();
+  final TextEditingController _body = TextEditingController();
+  String _cat = articleCategories.first;
+  String _cover = '';
+  bool _pinned = false;
+  bool _published = true;
+  bool _saving = false;
+  bool _uploading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final a = widget.article;
+    if (a != null) {
+      _title.text = (a['title'] ?? '').toString();
+      _summary.text = (a['summary'] ?? '').toString();
+      _body.text = (a['body'] ?? '').toString();
+      _cat = (a['category'] ?? articleCategories.first).toString();
+      _cover = (a['cover_url'] ?? '').toString();
+      _pinned = a['pinned'] == true;
+      _published = a['published'] != false;
+    }
+  }
+
+  @override
+  void dispose() {
+    _title.dispose();
+    _summary.dispose();
+    _body.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickCategory() async {
+    final v = await pickFromList(
+      context,
+      'تصنيف المقال',
+      [for (final c in articleCategories) MapEntry<String, String>(c, c)],
+    );
+    if (v != null) setState(() => _cat = v);
+  }
+
+  Future<void> _pickCover() async {
+    try {
+      final x = await ImagePicker().pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 1400,
+        imageQuality: 82,
+      );
+      if (x == null) return;
+      setState(() => _uploading = true);
+      final bytes = await x.readAsBytes();
+      final isPng = bytes.length > 4 && bytes[0] == 0x89 && bytes[1] == 0x50;
+      final path = 'covers/${DateTime.now().millisecondsSinceEpoch}.${isPng ? 'png' : 'jpg'}';
+      await db.storage.from('articles').uploadBinary(
+            path,
+            bytes,
+            fileOptions: FileOptions(contentType: isPng ? 'image/png' : 'image/jpeg', upsert: true),
+          );
+      final url = db.storage.from('articles').getPublicUrl(path);
+      if (mounted) setState(() => _cover = url);
+    } catch (_) {
+      if (mounted) toast(context, 'تعذّر رفع الصورة');
+    }
+    if (mounted) setState(() => _uploading = false);
+  }
+
+  Future<void> _save() async {
+    if (_title.text.trim().length < 3) {
+      toast(context, 'اكتب عنوان المقال');
+      return;
+    }
+    if (_body.text.trim().isEmpty) {
+      toast(context, 'اكتب نص المقال');
+      return;
+    }
+    setState(() => _saving = true);
+    try {
+      final data = <String, dynamic>{
+        'title': _title.text.trim(),
+        'category': _cat,
+        'summary': _summary.text.trim(),
+        'body': _body.text.trim(),
+        'cover_url': _cover,
+        'pinned': _pinned,
+        'published': _published,
+      };
+      final a = widget.article;
+      if (a == null) {
+        data['author_id'] = db.auth.currentUser!.id;
+        await db.from('articles').insert(data);
+      } else {
+        data['updated_at'] = DateTime.now().toUtc().toIso8601String();
+        final res = await db.from('articles').update(data).eq('id', a['id']).select();
+        if ((res as List).isEmpty) throw Exception('not saved');
+      }
+      if (mounted) {
+        toast(context, _published ? 'تم نشر المقال' : 'تم حفظ المسودة');
+        Navigator.pop(context, true);
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _saving = false);
+        toast(context, 'تعذّر الحفظ، تأكد أنك مسجّل بحساب المحامي');
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        centerTitle: true,
+        title: Text(widget.article == null ? 'مقال جديد' : 'تعديل المقال'),
+      ),
+      body: Backdrop(
+        child: SafeArea(
+          child: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              if (_cover.isNotEmpty)
+                Stack(
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(18),
+                      child: AspectRatio(aspectRatio: 16 / 9, child: articleImage(_cover)),
+                    ),
+                    PositionedDirectional(
+                      top: 8,
+                      end: 8,
+                      child: IconButton.filled(
+                        onPressed: () => setState(() => _cover = ''),
+                        icon: const Icon(Icons.close),
+                      ),
+                    ),
+                  ],
+                ),
+              if (_cover.isEmpty)
+                OutlinedButton.icon(
+                  onPressed: _uploading ? null : _pickCover,
+                  style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(54)),
+                  icon: _uploading
+                      ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.add_photo_alternate_outlined),
+                  label: const Text('إضافة صورة غلاف (اختياري)'),
+                ),
+              const SizedBox(height: 14),
+              AppField(controller: _title, label: 'عنوان المقال', icon: Icons.title),
+              PickerField(label: 'التصنيف', value: _cat, onTap: _pickCategory),
+              AppField(controller: _summary, label: 'ملخص قصير (اختياري)', maxLines: 2),
+              AppField(
+                controller: _body,
+                label: 'نص المقال',
+                maxLines: 14,
+                helper: 'سطر يبدأ بـ «# » يصير عنوانًا فرعيًا، وسطر يبدأ بـ «- » يصير نقطة',
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                value: _pinned,
+                onChanged: (v) => setState(() => _pinned = v),
+                title: const Text('تثبيت في أعلى القائمة'),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                value: _published,
+                onChanged: (v) => setState(() => _published = v),
+                title: Text(_published ? 'منشور ويظهر للعملاء' : 'مسودة لا تظهر للعملاء'),
+                subtitle: _published
+                    ? const Text('سيصل إشعار لكل العملاء عند النشر', style: TextStyle(fontSize: 11, color: AppColors.muted))
+                    : null,
+              ),
+              const SizedBox(height: 10),
+              PrimaryButton(
+                label: _published ? 'نشر المقال' : 'حفظ كمسودة',
+                icon: Icons.check,
+                loading: _saving,
+                onPressed: _save,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class LatestArticles extends StatefulWidget {
+  const LatestArticles({super.key});
+
+  @override
+  State<LatestArticles> createState() => _LatestArticlesState();
+}
+
+class _LatestArticlesState extends State<LatestArticles> {
+  late Future<List<Map<String, dynamic>>> _future;
+  bool get _lawyer => profileNotifier.value['role'] == 'lawyer';
+
+  @override
+  void initState() {
+    super.initState();
+    _future = _load();
+  }
+
+  Future<List<Map<String, dynamic>>> _load() async {
+    final data = await db
+        .from('articles')
+        .select()
+        .eq('published', true)
+        .order('pinned', ascending: false)
+        .order('created_at', ascending: false)
+        .limit(3);
+    return List<Map<String, dynamic>>.from(data);
+  }
+
+  void _reload() {
+    setState(() {
+      _future = _load();
+    });
+  }
+
+  Future<void> _openAll() async {
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => ArticlesPage(lawyer: _lawyer)));
+    _reload();
+  }
+
+  Future<void> _openOne(Map<String, dynamic> r) async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => ArticleDetailPage(row: r, lawyer: _lawyer)),
+    );
+    _reload();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<List<Map<String, dynamic>>>(
+      future: _future,
+      builder: (context, snap) {
+        final rows = snap.data ?? [];
+        if (rows.isEmpty) return const SizedBox.shrink();
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SectionTitle('أحدث المقالات', actionLabel: 'عرض الكل', onAction: _openAll),
+            for (final r in rows)
+              Panel(
+                onTap: () => _openOne(r),
+                padding: const EdgeInsets.all(10),
+                child: Row(
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(14),
+                      child: SizedBox(width: 70, height: 70, child: articleImage((r['cover_url'] ?? '').toString())),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            (r['title'] ?? '').toString(),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, height: 1.5),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            '${(r['category'] ?? '').toString()} • ${articleDate(r['created_at'])}',
+                            style: const TextStyle(fontSize: 11, color: AppColors.muted),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        );
       },
     );
   }
