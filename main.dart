@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -6656,9 +6657,12 @@ class ArticleCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (cover.isNotEmpty)
-            ClipRRect(
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-              child: AspectRatio(aspectRatio: 16 / 9, child: articleImage(cover)),
+            ArticleCover(
+              url: cover,
+              shape: (row['cover_shape'] ?? 'rect').toString(),
+              size: (row['cover_size'] ?? 'full').toString(),
+              maxHeight: 340,
+              inCard: true,
             ),
           Padding(
             padding: const EdgeInsets.all(14),
@@ -6895,9 +6899,10 @@ class ArticleDetailPage extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(18, 4, 18, 32),
             children: [
               if (cover.isNotEmpty)
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(20),
-                  child: AspectRatio(aspectRatio: 16 / 9, child: articleImage(cover)),
+                ArticleCover(
+                  url: cover,
+                  shape: (row['cover_shape'] ?? 'rect').toString(),
+                  size: (row['cover_size'] ?? 'full').toString(),
                 ),
               if (cover.isNotEmpty) const SizedBox(height: 16),
               Row(
@@ -6945,6 +6950,8 @@ class _ArticleEditorPageState extends State<ArticleEditorPage> {
   final TextEditingController _body = TextEditingController();
   String _cat = articleCategories.first;
   String _cover = '';
+  String _shape = 'rect';
+  String _size = 'full';
   bool _pinned = false;
   bool _published = true;
   bool _saving = false;
@@ -6960,6 +6967,8 @@ class _ArticleEditorPageState extends State<ArticleEditorPage> {
       _body.text = (a['body'] ?? '').toString();
       _cat = (a['category'] ?? articleCategories.first).toString();
       _cover = (a['cover_url'] ?? '').toString();
+      _shape = (a['cover_shape'] ?? 'rect').toString();
+      _size = (a['cover_size'] ?? 'full').toString();
       _pinned = a['pinned'] == true;
       _published = a['published'] != false;
     }
@@ -6984,27 +6993,60 @@ class _ArticleEditorPageState extends State<ArticleEditorPage> {
 
   Future<void> _pickCover() async {
     try {
-      final x = await ImagePicker().pickImage(
-        source: ImageSource.gallery,
-        maxWidth: 1400,
-        imageQuality: 82,
-      );
+      final x = await ImagePicker().pickImage(source: ImageSource.gallery, maxWidth: 1600, imageQuality: 90);
       if (x == null) return;
-      setState(() => _uploading = true);
       final bytes = await x.readAsBytes();
-      final isPng = bytes.length > 4 && bytes[0] == 0x89 && bytes[1] == 0x50;
-      final path = 'covers/${DateTime.now().millisecondsSinceEpoch}.${isPng ? 'png' : 'jpg'}';
+      await _edit(bytes);
+    } catch (_) {
+      if (mounted) toast(context, 'تعذّر فتح الصورة');
+    }
+  }
+
+  Future<void> _editExisting() async {
+    try {
+      final data = await NetworkAssetBundle(Uri.parse(_cover)).load(_cover);
+      await _edit(data.buffer.asUint8List());
+    } catch (_) {
+      if (mounted) toast(context, 'تعذّر تحميل الصورة للتعديل');
+    }
+  }
+
+  Future<void> _edit(Uint8List bytes) async {
+    if (!mounted) return;
+    final res = await Navigator.push<EditedImage>(
+      context,
+      MaterialPageRoute(builder: (_) => ImageEditorPage(bytes: bytes)),
+    );
+    if (res == null) return;
+    setState(() => _uploading = true);
+    try {
+      final path = 'covers/${DateTime.now().millisecondsSinceEpoch}.png';
       await db.storage.from('articles').uploadBinary(
             path,
-            bytes,
-            fileOptions: FileOptions(contentType: isPng ? 'image/png' : 'image/jpeg', upsert: true),
+            res.bytes,
+            fileOptions: FileOptions(contentType: 'image/png', upsert: true),
           );
       final url = db.storage.from('articles').getPublicUrl(path);
-      if (mounted) setState(() => _cover = url);
+      if (mounted) {
+        setState(() {
+          _cover = url;
+          _shape = res.shape;
+        });
+      }
     } catch (_) {
       if (mounted) toast(context, 'تعذّر رفع الصورة');
     }
     if (mounted) setState(() => _uploading = false);
+  }
+
+  Future<void> _write(Map<String, dynamic> data) async {
+    final a = widget.article;
+    if (a == null) {
+      await db.from('articles').insert(data);
+    } else {
+      final res = await db.from('articles').update(data).eq('id', a['id']).select();
+      if ((res as List).isEmpty) throw Exception('not saved');
+    }
   }
 
   Future<void> _save() async {
@@ -7017,24 +7059,33 @@ class _ArticleEditorPageState extends State<ArticleEditorPage> {
       return;
     }
     setState(() => _saving = true);
+    final data = <String, dynamic>{
+      'title': _title.text.trim(),
+      'category': _cat,
+      'summary': _summary.text.trim(),
+      'body': _body.text.trim(),
+      'cover_url': _cover,
+      'cover_shape': _shape,
+      'cover_size': _size,
+      'pinned': _pinned,
+      'published': _published,
+    };
+    if (widget.article == null) {
+      data['author_id'] = db.auth.currentUser!.id;
+    } else {
+      data['updated_at'] = DateTime.now().toUtc().toIso8601String();
+    }
     try {
-      final data = <String, dynamic>{
-        'title': _title.text.trim(),
-        'category': _cat,
-        'summary': _summary.text.trim(),
-        'body': _body.text.trim(),
-        'cover_url': _cover,
-        'pinned': _pinned,
-        'published': _published,
-      };
-      final a = widget.article;
-      if (a == null) {
-        data['author_id'] = db.auth.currentUser!.id;
-        await db.from('articles').insert(data);
-      } else {
-        data['updated_at'] = DateTime.now().toUtc().toIso8601String();
-        final res = await db.from('articles').update(data).eq('id', a['id']).select();
-        if ((res as List).isEmpty) throw Exception('not saved');
+      try {
+        await _write(data);
+      } on PostgrestException catch (e) {
+        if (e.message.contains('cover_shape') || e.message.contains('cover_size')) {
+          data.remove('cover_shape');
+          data.remove('cover_size');
+          await _write(data);
+        } else {
+          rethrow;
+        }
       }
       if (mounted) {
         toast(context, _published ? 'تم نشر المقال' : 'تم حفظ المسودة');
@@ -7046,6 +7097,31 @@ class _ArticleEditorPageState extends State<ArticleEditorPage> {
         toast(context, 'تعذّر الحفظ، تأكد أنك مسجّل بحساب المحامي');
       }
     }
+  }
+
+  Widget _group(String label, List<List<String>> options, String value, void Function(String) onPick) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: const TextStyle(fontSize: 12, color: AppColors.gold, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 4),
+          Wrap(
+            spacing: 8,
+            children: [
+              for (final o in options)
+                ChoiceChip(
+                  label: Text(o[1]),
+                  selected: value == o[0],
+                  selectedColor: AppColors.gold.withValues(alpha: 0.3),
+                  onSelected: (_) => onPick(o[0]),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -7062,23 +7138,8 @@ class _ArticleEditorPageState extends State<ArticleEditorPage> {
           child: ListView(
             padding: const EdgeInsets.all(16),
             children: [
-              if (_cover.isNotEmpty)
-                Stack(
-                  children: [
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(18),
-                      child: AspectRatio(aspectRatio: 16 / 9, child: articleImage(_cover)),
-                    ),
-                    PositionedDirectional(
-                      top: 8,
-                      end: 8,
-                      child: IconButton.filled(
-                        onPressed: () => setState(() => _cover = ''),
-                        icon: const Icon(Icons.close),
-                      ),
-                    ),
-                  ],
-                ),
+              if (_cover.isNotEmpty) ArticleCover(url: _cover, shape: _shape, size: _size),
+              if (_cover.isNotEmpty) const SizedBox(height: 10),
               if (_cover.isEmpty)
                 OutlinedButton.icon(
                   onPressed: _uploading ? null : _pickCover,
@@ -7086,9 +7147,59 @@ class _ArticleEditorPageState extends State<ArticleEditorPage> {
                   icon: _uploading
                       ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
                       : const Icon(Icons.add_photo_alternate_outlined),
-                  label: const Text('إضافة صورة غلاف (اختياري)'),
+                  label: const Text('إضافة صورة (اختياري)'),
+                )
+              else ...[
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: _uploading ? null : _editExisting,
+                      icon: const Icon(Icons.crop),
+                      label: const Text('قص وتعديل'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _uploading ? null : _pickCover,
+                      icon: const Icon(Icons.swap_horiz),
+                      label: const Text('تغيير الصورة'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => setState(() => _cover = ''),
+                      style: OutlinedButton.styleFrom(foregroundColor: AppColors.danger),
+                      icon: const Icon(Icons.delete_outline),
+                      label: const Text('حذف الصورة'),
+                    ),
+                  ],
                 ),
-              const SizedBox(height: 14),
+                if (_uploading)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 8),
+                    child: LinearProgressIndicator(),
+                  ),
+                const SizedBox(height: 10),
+                _group(
+                  'حجم الصورة داخل المقال',
+                  const [
+                    ['full', 'كامل العرض'],
+                    ['medium', 'متوسط'],
+                    ['small', 'صغير'],
+                  ],
+                  _size,
+                  (v) => setState(() => _size = v),
+                ),
+                _group(
+                  'شكل الصورة',
+                  const [
+                    ['rect', 'مستطيل'],
+                    ['rounded', 'حواف مدورة'],
+                    ['circle', 'دائرة'],
+                  ],
+                  _shape,
+                  (v) => setState(() => _shape = v),
+                ),
+              ],
+              const SizedBox(height: 8),
               AppField(controller: _title, label: 'عنوان المقال', icon: Icons.title),
               PickerField(label: 'التصنيف', value: _cat, onTap: _pickCategory),
               AppField(controller: _summary, label: 'ملخص قصير (اختياري)', maxLines: 2),
@@ -7219,6 +7330,367 @@ class _LatestArticlesState extends State<LatestArticles> {
                 ),
               ),
           ],
+        );
+      },
+    );
+  }
+}
+
+// ===================== محرر الصور =====================
+class EditedImage {
+  final Uint8List bytes;
+  final String shape;
+  const EditedImage(this.bytes, this.shape);
+}
+
+class _CropMaskPainter extends CustomPainter {
+  final bool circle;
+  final bool rounded;
+  const _CropMaskPainter({required this.circle, required this.rounded});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    final border = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.5
+      ..color = AppColors.gold;
+    if (circle) {
+      final hole = Path()..addOval(rect);
+      final full = Path()..addRect(rect);
+      canvas.drawPath(
+        Path.combine(PathOperation.difference, full, hole),
+        Paint()..color = const Color(0x99000000),
+      );
+      canvas.drawOval(rect.deflate(1), border);
+    } else {
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(rect.deflate(1), Radius.circular(rounded ? 22 : 2)),
+        border,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _CropMaskPainter oldDelegate) =>
+      oldDelegate.circle != circle || oldDelegate.rounded != rounded;
+}
+
+class ImageEditorPage extends StatefulWidget {
+  final Uint8List bytes;
+  const ImageEditorPage({super.key, required this.bytes});
+
+  @override
+  State<ImageEditorPage> createState() => _ImageEditorPageState();
+}
+
+class _ImageEditorPageState extends State<ImageEditorPage> {
+  final GlobalKey _boundaryKey = GlobalKey();
+  final TransformationController _tc = TransformationController();
+  double _natW = 1;
+  double _natH = 1;
+  String _ratio = 'orig';
+  String _shape = 'rect';
+  int _turns = 0;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _readSize();
+  }
+
+  @override
+  void dispose() {
+    _tc.dispose();
+    super.dispose();
+  }
+
+  Future<void> _readSize() async {
+    try {
+      final img = await decodeImageFromList(widget.bytes);
+      if (mounted) {
+        setState(() {
+          _natW = img.width.toDouble();
+          _natH = img.height.toDouble();
+        });
+      }
+    } catch (_) {}
+  }
+
+  double get _aspect {
+    if (_shape == 'circle') return 1.0;
+    switch (_ratio) {
+      case '1:1':
+        return 1.0;
+      case '4:3':
+        return 4 / 3;
+      case '3:4':
+        return 3 / 4;
+      case '16:9':
+        return 16 / 9;
+      default:
+        final w = _turns.isOdd ? _natH : _natW;
+        final h = _turns.isOdd ? _natW : _natH;
+        return w / h;
+    }
+  }
+
+  void _reset() {
+    _tc.value = Matrix4.identity();
+  }
+
+  void _setRatio(String r) {
+    setState(() => _ratio = r);
+    _reset();
+  }
+
+  void _setShape(String s) {
+    setState(() => _shape = s);
+    _reset();
+  }
+
+  void _rotate() {
+    setState(() => _turns = (_turns + 1) % 4);
+    _reset();
+  }
+
+  Future<void> _done() async {
+    setState(() => _busy = true);
+    try {
+      final ctx = _boundaryKey.currentContext!;
+      final boundary = ctx.findRenderObject() as RenderRepaintBoundary;
+      final frame = ctx.size!;
+      final pr = (1080 / frame.width).clamp(1.0, 3.0).toDouble();
+      final img = await boundary.toImage(pixelRatio: pr);
+      final data = await img.toByteData(format: ui.ImageByteFormat.png);
+      if (data == null) throw Exception('encode');
+      if (mounted) Navigator.pop(context, EditedImage(data.buffer.asUint8List(), _shape));
+    } catch (_) {
+      if (mounted) {
+        setState(() => _busy = false);
+        toast(context, 'تعذّر تجهيز الصورة');
+      }
+    }
+  }
+
+  Widget _chip(String label, bool selected, VoidCallback? onTap) {
+    return ChoiceChip(
+      label: Text(label),
+      selected: selected,
+      selectedColor: AppColors.gold.withValues(alpha: 0.3),
+      onSelected: onTap == null ? null : (_) => onTap(),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final circle = _shape == 'circle';
+    return Scaffold(
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        centerTitle: true,
+        title: const Text('تعديل الصورة'),
+        actions: [
+          TextButton(
+            onPressed: _busy ? null : _done,
+            child: _busy
+                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                : const Text('تم', style: TextStyle(color: AppColors.gold, fontWeight: FontWeight.bold, fontSize: 17)),
+          ),
+        ],
+      ),
+      body: Backdrop(
+        child: SafeArea(
+          child: Column(
+            children: [
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (context, box) {
+                    final maxW = box.maxWidth - 32;
+                    final maxH = box.maxHeight - 16;
+                    var w = maxW;
+                    var h = w / _aspect;
+                    if (h > maxH) {
+                      h = maxH;
+                      w = h * _aspect;
+                    }
+                    return Center(
+                      child: SizedBox(
+                        width: w,
+                        height: h,
+                        child: Stack(
+                          children: [
+                            RepaintBoundary(
+                              key: _boundaryKey,
+                              child: ColoredBox(
+                                color: Colors.black,
+                                child: ClipRect(
+                                  child: InteractiveViewer(
+                                    transformationController: _tc,
+                                    minScale: 0.3,
+                                    maxScale: 8,
+                                    boundaryMargin: const EdgeInsets.all(double.infinity),
+                                    child: SizedBox(
+                                      width: w,
+                                      height: h,
+                                      child: RotatedBox(
+                                        quarterTurns: _turns,
+                                        child: Image.memory(widget.bytes, fit: BoxFit.cover, gaplessPlayback: true),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            IgnorePointer(
+                              child: CustomPaint(
+                                size: Size(w, h),
+                                painter: _CropMaskPainter(circle: circle, rounded: _shape == 'rounded'),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                decoration: BoxDecoration(
+                  color: const Color(0xF2061330),
+                  border: Border(top: BorderSide(color: AppColors.gold.withValues(alpha: 0.25))),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('الشكل', style: TextStyle(fontSize: 12, color: AppColors.gold, fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 4),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        _chip('مستطيل', _shape == 'rect', () => _setShape('rect')),
+                        _chip('حواف مدورة', _shape == 'rounded', () => _setShape('rounded')),
+                        _chip('دائرة', _shape == 'circle', () => _setShape('circle')),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    const Text('نسبة القص', style: TextStyle(fontSize: 12, color: AppColors.gold, fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 4),
+                    Opacity(
+                      opacity: circle ? 0.4 : 1,
+                      child: Wrap(
+                        spacing: 8,
+                        children: [
+                          _chip('الأصلية', _ratio == 'orig', circle ? null : () => _setRatio('orig')),
+                          _chip('1:1', _ratio == '1:1', circle ? null : () => _setRatio('1:1')),
+                          _chip('4:3', _ratio == '4:3', circle ? null : () => _setRatio('4:3')),
+                          _chip('3:4', _ratio == '3:4', circle ? null : () => _setRatio('3:4')),
+                          _chip('16:9', _ratio == '16:9', circle ? null : () => _setRatio('16:9')),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        TextButton.icon(
+                          onPressed: _rotate,
+                          icon: const Icon(Icons.rotate_right, color: AppColors.gold),
+                          label: const Text('تدوير', style: TextStyle(color: AppColors.gold)),
+                        ),
+                        TextButton.icon(
+                          onPressed: _reset,
+                          icon: const Icon(Icons.restart_alt, color: AppColors.gold),
+                          label: const Text('إعادة الضبط', style: TextStyle(color: AppColors.gold)),
+                        ),
+                        const Spacer(),
+                        const Flexible(
+                          child: Text(
+                            'اسحب الصورة لتحريكها، وبإصبعين للتكبير',
+                            style: TextStyle(fontSize: 10.5, color: AppColors.muted),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class ArticleCover extends StatelessWidget {
+  final String url;
+  final String shape;
+  final String size;
+  final double maxHeight;
+  final bool inCard;
+  const ArticleCover({
+    super.key,
+    required this.url,
+    this.shape = 'rect',
+    this.size = 'full',
+    this.maxHeight = 0,
+    this.inCard = false,
+  });
+
+  Widget _img(double w, {double? h, BoxFit fit = BoxFit.fitWidth}) {
+    return Image.network(
+      url,
+      width: w,
+      height: h,
+      fit: fit,
+      errorBuilder: (context, error, stackTrace) => SizedBox(width: w, height: 120, child: articlePlaceholder()),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (url.isEmpty) return const SizedBox.shrink();
+    return LayoutBuilder(
+      builder: (context, box) {
+        final avail = box.maxWidth.isFinite ? box.maxWidth : MediaQuery.of(context).size.width;
+        final frac = size == 'small' ? 0.4 : (size == 'medium' ? 0.7 : 1.0);
+        if (shape == 'circle') {
+          final d = (avail * (frac == 1.0 ? 0.6 : frac)).clamp(90.0, 340.0).toDouble();
+          return Padding(
+            padding: EdgeInsets.symmetric(vertical: inCard ? 14 : 4),
+            child: Center(
+              child: Container(
+                padding: const EdgeInsets.all(3),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(color: AppColors.gold.withValues(alpha: 0.8), width: 2),
+                ),
+                child: ClipOval(child: _img(d, h: d, fit: BoxFit.cover)),
+              ),
+            ),
+          );
+        }
+        final w = avail * frac;
+        final rounded = shape == 'rounded';
+        final Widget raw = maxHeight > 0
+            ? ConstrainedBox(constraints: BoxConstraints(maxHeight: maxHeight), child: _img(w, fit: BoxFit.cover))
+            : _img(w);
+        if (inCard && frac == 1.0 && !rounded) {
+          return ClipRRect(
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+            child: raw,
+          );
+        }
+        return Padding(
+          padding: EdgeInsets.all(inCard ? 12 : 0),
+          child: Center(
+            child: ClipRRect(borderRadius: BorderRadius.circular(rounded ? 22 : 6), child: raw),
+          ),
         );
       },
     );
