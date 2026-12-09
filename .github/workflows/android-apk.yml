@@ -97,7 +97,7 @@ jobs:
       - name: Allow internet, notifications and set app name
         run: |
           sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>\n    <uses-permission android:name="android.permission.VIBRATE"/>\n    <application|' android/app/src/main/AndroidManifest.xml
-          sed -i 's|android:label="[^"]*"|android:label="Fareed-office"|' android/app/src/main/AndroidManifest.xml
+          sed -i 's|android:label="[^"]*"|android:label="Fareed-app"|' android/app/src/main/AndroidManifest.xml
           python3 - <<'PY'
           p = 'android/app/src/main/AndroidManifest.xml'
           s = open(p, encoding='utf-8').read()
@@ -122,15 +122,17 @@ jobs:
           python3 -m pip install --quiet --break-system-packages pillow
           python3 - <<'PY'
           import os
-          from PIL import Image, ImageDraw
+          from PIL import Image
+
           res = 'android/app/src/main/res'
-          logo = Image.open('logo2.png').convert('RGBA') if os.path.exists('logo.png') else None
+          logo = Image.open('logo.png').convert('RGBA') if os.path.exists('logo.png') else None
 
           def launcher(size):
-              bg = Image.new('RGBA', (size, size), (6, 20, 43, 255))
+              # خلفية شفافة بالكامل، مع تكبير الشعار مع الحفاظ على أبعاده وشفافيته.
+              bg = Image.new('RGBA', (size, size), (0, 0, 0, 0))
               if logo is not None:
                   l = logo.copy()
-                  l.thumbnail((int(size * 0.74), int(size * 0.74)), Image.LANCZOS)
+                  l.thumbnail((int(size * 0.92), int(size * 0.92)), Image.LANCZOS)
                   bg.alpha_composite(l, ((size - l.width) // 2, (size - l.height) // 2))
               return bg
 
@@ -149,6 +151,7 @@ jobs:
               white.putalpha(l.split()[3])
               n.alpha_composite(white, ((96 - l.width) // 2, (96 - l.height) // 2))
           else:
+              from PIL import ImageDraw
               ImageDraw.Draw(n).ellipse((12, 12, 84, 84), fill=(255, 255, 255, 255))
           n.save(res + '/drawable/ic_notif.png')
           os.makedirs(res + '/raw', exist_ok=True)
@@ -158,7 +161,7 @@ jobs:
       - name: Use a fixed signing key so updates install over the old app
         run: |
           mkdir -p ~/.android
-          echo "/u3+7QAAAAIAAAABAAAAAQAPYW5kcm9pZGRlYnVna2V5AAABolH+SAAAAAT/MIIE+zAMBgorBgEEASoCEQEBBIIE6Z8g7cV+hm2d6eSE/g4I3QWwKY3pRFJnPYxwZQ0kmib5+hsU0xSRQP2xUnnMQtXJie6jfogTakML38WTVpS0LamtOPdBHeXdBHDt3h4f3n2mkEroykuxqx5N+Qn0b2ayso93TcG34q5IhdNhOENUgbIiBEZTjlGA2Q7vNPX4Jow2scNWJlIs5AcNAIwTwDBAX4eKwXgLPc97TETOY2Z+Uqr8cPIiaYWEoxmkBfqne/2YbkcPkBxJK0ELFNZ8jG68Ks1bCm6tM1TnO6Z6AAV2bPZjgrdkDAQf72I6QGYgdMa0oShkuLRyubnFyROGoLMqVE4KsEO2raHabU29RHLTi18+vzM1wY+spXO9IKv0/rie9KKw7Djo83N/Cc3KwRUvbOGbxgqmOUB/ggL9jU/D40YtDOe4PfOFj76Z6qKHpHF+6s3Vm9iTWTF/37Nrpnnl8lcP1S7WN2pwiyxIDUr6u5KslomqNke1cdwi4yJtiHWMv9Sqf0TDxZpqfb56NlUxNiOKzeYPescLABhkV2kKfvsgN/IX0N/nvm2WR5Tjll+yIDY3MvTkdgm/bIDmCczZHlxnOvIBZ1j25QQ5Nzpn0HgrHSOTXVZ3pbs8tL3xZrC1dPD7sSsbx9CWKlMRzh99MLv8XEG7Umz0d5xiSVGDeCcOjnT+tXhkL42MDiQoNTyaafObYDLBtDtYrq/evtJh94hWVKWNdfoJZzGjwAtbDiXvW3x80C05MZMBC+bgXVRwFWOTOL82LOAfp/yETonL0BTzvZK6Nn+29jTHztVRx1XgfUpcT2Bz049hphp84Kk5CSsVtMjUkEiyrJQfH+TDyZ0Nd/nX1cdpCxnY9vFeZgpBa2EpjHPZxqhY63ir4orOPl4Mi/esY0IBxL8dGrw+8vp7ITjUqwYcBMn2nP8F/tm8ZirCMiU1Cec6CVdkhsL5xB44snYHZymQxQ4Fbx1JGnHvwXhNGZW1c0k/4y1b8tprDexjIcI75+xdDbo6n7YG+Xo+pB0D+QnptRwHvYJ9XzhJcjcnSvg6XaZ6u13I3Q9g/8VfOdpBv47u1GWf4goOwKkAPy3R9uECPyevBFR3c2eTbjHarY+iwQRCYtbOUtabYZE2MpJS6QLuhKbl7HKU5j+Kv4aOifDO7H5auCWJ5auKySyALCj/a6fb8uIPXFcCm0FfSoLeUecg3lcUxOjYeh7ybUjJL70jBma92s1wl28Luo5nBCNffPhuqIH6VaJJHNWWAfHvqKpbz5pyiQI0cjH5zHY+fxSOix+HuFy3y4z6F9e7KCHWBVPuGLWCTZ0lssfj66BW/n2IqfynozWZ8IxA59IIdkunAxx1KkuFbTX9VCebqT50/eOPYui5khGU1EsDPj2UTOB0sdRf40Eo24ZuL3dTcMBqcnKW8Veouyd203dAKoaTH/OnBGE3qNHmBpxvWLjNmYVxq2SCDxL4ZufRsNqvLk/0P4+Yxw+qFr+6CXcO8yCYlNl7TFkdNnv6V9hddmVMz3eLhIPSNOnF3dyc0ZOlgv9hA5hRSqfn3NFpmHaN3zSivBxZui0n6a+3ZWL6uvXi+BygQAWaJ6PggjeHFq6l6u8xby2COkTuAF8cd//VOXqHC6s1oNQwtxJ3gWa+nMzqagUy0PdAXR4q9noS0/DQ1fHfntGCFOMmLhBqvvNbNYQRlAAAAAEABVguNTA5AAADFDCCAxAwggH4oAMCAQICCQDoQaqLZoZBxTANBgkqhkiG9w0BAQwFADA1MQswCQYDVQQGEwJFRzEOMAwGA1UEChMFTWl6YW4xFjAUBgNVBAMTDUFuZHJvaWQgRGVidWcwIBcNMjYxMjA3MTkzMjI4WhgPMjEyNjExMTMxOTMyMjhaMDUxCzAJBgNVBAYTAkVHMQ4wDAYDVQQKEwVNaXphbjEWMBQGA1UEAxMNQW5kcm9pZCBEZWJ1ZzCCASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEBALmr+773XcnDjod27Kfzuqp6gTEPCSbkSJi0PnWcuKBUx3xj92wuy0WT5h6NY8gXiEDVD0Xg+XtTIkHyZ3zmVqnoinPbfWuDVEXVg2E0sV1Bg0ZeOWR25jKk98WjlJtPYMEG3QWQXvVjT0Ghp2hT4TfLoqcOo4B5K7LBpA1TuAJh4b1zJzhNGXAImXhXpO5EfkaqvJseAlRhU5Jk2Ez6i5Qfc2kdVHX1I0KeJLxH9FiZp0T3TgCh0sOpWzwX8s88QTFxfWl26KYydfy3+lczx0ub1KBaJFYUFm4pyMR9y9UywLL5t8g9VGFUbuzA9Auvl3/fynzJH5VEJMSumRdwMacCAwEAAaMhMB8wHQYDVR0OBBYEFOhQ9+cQso+46Rg02T8zKcgsHWMSMA0GCSqGSIb3DQEBDAUAA4IBAQAssvDRYY75dn1g/8Tv8H+xkMc4gh1hEyT3nIPcqpooEvic3Usn3Y0wK2BtLE+O0HkrQSutJnTkzFYUCLuj0ZgiSr/mMhdyMx+bRngSY7G/S0AfYX2yrTYmt1Tg7Aqqg6poMFB8T8hJorYaH0YkGsPYwmAidharm/GzDnBDhlA3rkWtjGH5fsEJuiDyFE+x9BqaatmcdGHZw009JxG43Iy6TvaH2v1Q+XQQQee4+2ybtPstBgRCHZ9c/eo/5DQ3+UNh/FV55GOn4jmmiP5w7fPnEWUuVR77tfX38EkLeLBzmW0A/PlmerCYIPlkVTw1FGeyDjHIPJ6JOtStFHHn0jfg5VqTB/Qw0u2bZqIDqhGfSAJ6r6E=" | base64 -d > ~/.android/debug.keystore
+          echo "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" | base64 -d > ~/.android/debug.keystore
 
       - name: Get dependencies
         run: flutter pub get
